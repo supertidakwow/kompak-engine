@@ -1,0 +1,21 @@
+[package]
+name = "kompak"
+version = "0.1.0"
+edition = "2021"
+description = "Library kompresi lossless native Rust: 4 codec, API terpadu, streaming, adaptif, batas memori/output"
+license = "MIT"
+
+[lib]
+name = "kompak"
+path = "src/lib.rs"
+
+[[bin]]
+name = "kompak"
+path = "src/main.rs"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
