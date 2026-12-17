@@ -123,11 +123,54 @@ fn open_in(path: &str) -> Result<Box<dyn Read>, String> {
     }
 }
 
-fn open_out(path: Option<&PathBuf>) -> Result<Box<dyn Write>, String> {
-    match path {
-        None => Ok(Box::new(BufWriter::new(io::stdout().lock()))),
-        Some(p) => Ok(Box::new(BufWriter::new(File::create(p).map_err(|e| format!("{}: {e}", p.display()))?))),
+struct Temporary(PathBuf);
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
     }
+}
+
+// The link creates a new name atomically, even if a competing writer won
+// after the initial check. Never fall back to a clobbering rename.
+fn publish(
+    out: Option<&PathBuf>,
+    run: impl FnOnce(&mut dyn Write) -> kompak::Result<Stats>,
+) -> kompak::Result<Stats> {
+    let Some(dest) = out else {
+        let mut stdout = BufWriter::new(io::stdout().lock());
+        let stats = run(&mut stdout)?;
+        stdout.flush()?;
+        return Ok(stats);
+    };
+    if dest.try_exists()? {
+        return Err(io::Error::new(io::ErrorKind::AlreadyExists, "file tujuan sudah ada").into());
+    }
+    let path = dest.with_file_name(format!(".kompak-{}.tmp", std::process::id()));
+    if path == *dest {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "nama tujuan dicadangkan").into());
+    }
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(&path)?;
+    let temp = Temporary(path);
+    let mut writer = BufWriter::new(file);
+    let stats = run(&mut writer)?;
+    writer.flush()?;
+    writer.get_ref().sync_all()?;
+    drop(writer);
+    std::fs::hard_link(&temp.0, dest)?;
+    Ok(stats)
+}
+
+fn decode_file(mut r: impl Read, w: impl Write, limits: &Limits) -> kompak::Result<Stats> {
+    let stats = decompress_stream(&mut r, w, limits)?;
+    if io::copy(&mut r.take(1), &mut io::sink())? != 0 {
+        return Err(kompak::Error::Corrupt("data tambahan setelah penutup"));
+    }
+    Ok(stats)
 }
 
 fn out_path(cli: &Cli, input: &str, compressing: bool) -> Option<PathBuf> {
@@ -276,25 +319,23 @@ fn run() -> Result<(), String> {
             let input = cli.pos.first().ok_or(USAGE)?;
             let out = out_path(&cli, input, true);
             let r = open_in(input)?;
-            let w = open_out(out.as_ref())?;
             let t = Instant::now();
-            let s = compress_stream(r, w, &cli.config()).map_err(|e| e.to_string())?;
+            let s = publish(out.as_ref(), |w| compress_stream(r, w, &cli.config())).map_err(|e| e.to_string())?;
             print_stats(&format!("{input}{}", out.map(|p| format!(" -> {}", p.display())).unwrap_or_default()), &s, t.elapsed().as_secs_f64());
         }
         "d" | "decompress" => {
             let input = cli.pos.first().ok_or(USAGE)?;
             let out = out_path(&cli, input, false);
             let r = open_in(input)?;
-            let w = open_out(out.as_ref())?;
             let t = Instant::now();
-            let s = decompress_stream(r, w, &cli.limits()).map_err(|e| e.to_string())?;
+            let s = publish(out.as_ref(), |w| decode_file(r, w, &cli.limits())).map_err(|e| e.to_string())?;
             print_stats(input, &s, t.elapsed().as_secs_f64());
         }
         "info" => {
             let input = cli.pos.first().ok_or(USAGE)?;
             let r = open_in(input)?;
             let t = Instant::now();
-            let s = decompress_stream(r, io::sink(), &cli.limits()).map_err(|e| e.to_string())?;
+            let s = decode_file(r, io::sink(), &cli.limits()).map_err(|e| e.to_string())?;
             println!("{input}: OK (stream valid, checksum diverifikasi bila ada)\n  {s}");
             println!("  {:<8} {:>7} {:>14} {:>14} {:>8}", "codec", "blok", "asli", "payload", "rasio");
             for id in 0..5usize {

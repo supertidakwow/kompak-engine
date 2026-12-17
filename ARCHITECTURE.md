@@ -121,3 +121,30 @@ Setiap percobaan memakai `limit = ukuran kandidat terbaik`, jadi pecundang berhe
 5. Tes: roundtrip semua korpus, payload sampah (`garbage_payload_for_every_codec_never_panics`), kasus tepi.
 6. Benchmark pada korpus sintetis **dan** data nyata; catat di `README` baseline.
 7. Perbarui dokumen ini. Format berubah ⇒ ikuti prosedur versi di `01-architect.md`.
+
+## 10. ADR 001 — adapter file Flutter terpisah
+
+Keputusan. Paket opsional di `bindings/flutter` menggunakan Flutter Rust Bridge 2.12.0.
+Cargo.toml inti, MSRV inti, codec dan format KPK1 tetap sama. Dependensi bridge dan
+kode FFI hasil generator hanya dibangun dalam crate adapter. Generator mengelola
+operasi pointer ABI yang diperlukan Dart. Tidak ada unsafe tulisan tangan.
+Pengujian ABI dilakukan melalui program Dart yang memuat library hasil build.
+
+- `rust/src/api.rs` memakai compress_stream dan decompress_stream dengan batas memori
+  kerja 16 MiB dan kuota output positif dari aplikasi. File sementara di direktori
+  tujuan dipublikasikan tanpa menimpa file lama setelah operasi lengkap.
+- `compress_file` menghasilkan keputusan penggunaan KPK1 berdasarkan ukuran total.
+  Saat tidak hemat, aplikasi menggunakan file asli. Aplikasi wajib melindungi penanda
+  pilihan ini bersama data sebelum mengirim. Tidak ada deteksi otomatis dari magic.
+- `decompress_file` memerlukan tepat satu stream. Byte tambahan ditolak.
+  `bin/smoke.dart` menguji kontrak dari sisi pemanggil termasuk kasus gagal.
+- Pemrosesan menggunakan path lokal agar byte media tidak perlu disalin ke Dart.
+  File antara tetap berupa data sensitif dan aplikasi harus mengelola masa hidupnya.
+
+## 11. ADR 002 — foto dan publikasi file
+
+Tambahkan compressPhoto di adapter Flutter. image, webp dan kamadak-exif hanya
+digunakan di adapter. API memilih WebP atau sumber bersih, menghasilkan thumbnail
+dan mengembalikan waktu terpisah. Foto diproses di memori dengan batas input
+tersendiri. KPK1, API streaming dan MSRV core tetap. CLI memerlukan tepat satu
+stream dan memublikasikan file baru melalui hard link setelah sukses.

@@ -1,6 +1,8 @@
 # kompak
 
 Library kompresi **lossless** native Rust, tanpa dependency. Rust 1.75+.
+[Panduan Flutter, uji file lokal dan demo enkripsi KripPGC](bindings/flutter/README.md)
+
 
 - **4 codec**: `Rle` (PackBits), `Lz` (LZ77 byte-oriented gaya LZ4), `Huffman` (order-0 kanonik),
   `Lzh` (LZ77 hash-chain + lazy matching + 2 tabel Huffman, gaya DEFLATE). `Store` adalah fallback frame.
@@ -70,3 +72,16 @@ estimasi memori mencakup buffer utama, bukan alokasi kecil (tabel Huffman, heap 
     cargo test --release     # 15 test integrasi + doctest
     cargo run --release -- bench --size 4m
     cargo run --release -- bench file1 file2
+
+## Keamanan file CLI
+
+Gunakan direktori tepercaya dan path tujuan baru. Perintah `c` dan `d` menolak
+file tujuan yang sudah ada, termasuk file sumber sendiri. Hasil disiapkan di
+direktori tujuan lalu dipublikasikan dengan hard link setelah sukses. Jika
+filesystem tidak mendukung hard link, pilih lokasi lain. Crash dapat meninggalkan
+file sementara. Perintah `d` dan `info` memerlukan satu stream KPK1 hingga EOF.
+Untuk stdout, buang seluruh hasil jika proses gagal karena sebagian byte mungkin
+sudah terkirim. Jangan gunakan pengalihan shell ke sumber atau file penting.
+
+Untuk [konversi foto ke WebP dan thumbnail](bindings/flutter/README.md#foto-untuk-duodle)
+gunakan API Flutter `compressPhoto`. Perintah CLI KPK1 tetap lossless.
